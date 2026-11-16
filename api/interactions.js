@@ -1,7 +1,7 @@
 import { waitUntil } from '@vercel/functions';
 import { verifySignature, editOriginal, GUILD_ID, dc, displayName } from '../lib/discord.js';
-import { specsFor } from '../lib/data.js';
-import { getMember, saveMember, deleteMember } from '../lib/store.js';
+import { specsFor, nameSlug, isFullName, setClassIcons } from '../lib/data.js';
+import { getMember, saveMember, deleteMember, allMembers, getGuild, getConfig } from '../lib/store.js';
 import { syncRoles } from '../lib/roles.js';
 import { publishRoster } from '../lib/roster.js';
 import { syncGuild } from '../lib/sync.js';
@@ -250,9 +250,9 @@ function onComponent(i) {
         const [Rk, Cs, Ps] = rest;
         const k = W.parseKey([slot, Rk, Cs, Ps, value]);
         return deferred(ctx, {}, async () => {
-          const rec = W.normalize(await getMember(userId));
+          const [rec, candidates] = await Promise.all([getMember(userId).then(W.normalize), nameCandidates(ctx, k.C)]);
           const existing = slot === 'm' ? rec?.main?.name : rec?.alts?.[Number(slot.slice(1))]?.name;
-          return W.stepFinish(slot, Rk, k.C, k.P, k.O, existing);
+          return W.stepFinish(slot, Rk, k.C, k.P, k.O, existing, { candidates });
         });
       }
     }
@@ -265,7 +265,19 @@ function onComponent(i) {
 
   if (parts[0] === 'v') {
     const k = W.parseKey(parts.slice(1));
-    waitUntil(saveChar(ctx, k, k.name));
+    if (!isFullName(k.name)) return upd(W.nameErrorMessage(k, 'A karakter teljes neve kötelező.'));
+    waitUntil(saveNamed(ctx, k, k.name));
+    return upd(W.savingMessage());
+  }
+
+  // Karakter kiválasztása a tárolt guild-listából (érték: a guildkarakter slugja).
+  if (parts[0] === 's') {
+    const k = W.parseKey(parts.slice(1));
+    waitUntil((async () => {
+      const g = (await getGuild().catch(() => null))?.members?.find((x) => x.slug === value);
+      if (!g || g.cls !== k.C) return ctx.edit(W.nameErrorMessage(k, 'Ez a karakter már nincs a listában, vagy más a classa. Válassz újra, vagy írd be a nevét.'));
+      return saveNamed(ctx, k, g.name);
+    })().catch((e) => console.error('pick', e)));
     return upd(W.savingMessage());
   }
 
@@ -284,8 +296,41 @@ function onModal(i) {
   if (parts[0] !== 'm') return ctx.update(W.errorMessage('Ismeretlen űrlap.'));
   const k = W.parseKey(parts.slice(1));
   const name = W.cleanName(readModalValue(i.data.components, 'name')) || null;
-  waitUntil(saveChar(ctx, k, name));
+  if (!isFullName(name)) return ctx.update(W.nameErrorMessage({ ...k, name }, `„${name ?? ''}” nem teljes karakternév.`));
+  waitUntil(saveNamed(ctx, k, name));
   return ctx.update(W.savingMessage());
+}
+
+// --- Kötelező karakternév, választás a klán (Blizzard guild) listájából ---
+const foldWords = (s) => (s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('hu').split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3);
+const charsOfRecord = (r) => [r?.main, ...(r?.alts ?? (r?.alt ? [r.alt] : []))].filter(Boolean);
+
+// A választott class guildkarakterei, amelyeket még nem adott meg más tag (teljes név alapján). A tag
+// Discord-nevéhez illő karakterek kerülnek előre, utána szint szerint.
+async function nameCandidates(ctx, C) {
+  const [guild, records, cfg, member] = await Promise.all([getGuild().catch(() => null), allMembers(), getConfig(), targetMember(ctx)]);
+  setClassIcons(cfg.classEmojis);
+  if (!guild?.members?.length) return [];
+  const taken = new Set(records.filter((r) => r?.userId !== ctx.userId).flatMap(charsOfRecord).map((ch) => nameSlug(ch.name)).filter(Boolean));
+  const mine = new Set(foldWords(displayName(member ?? ctx.i.member)));
+  const score = (g) => (foldWords(g.name).some((w) => mine.has(w)) ? 1 : 0);
+  return guild.members
+    .filter((g) => g.cls === C && !taken.has(g.slug))
+    .sort((a, b) => score(b) - score(a) || (b.level ?? 0) - (a.level ?? 0) || a.name.localeCompare(b.name, 'hu'));
+}
+
+// Mentés előtt: ugyanazt a karaktert nem adhatja meg két tag.
+async function saveNamed(ctx, k, name) {
+  try {
+    const slug = nameSlug(name);
+    const others = (await allMembers()).filter((r) => r?.userId !== ctx.userId);
+    if (others.some((r) => charsOfRecord(r).some((ch) => nameSlug(ch.name) === slug))) {
+      return ctx.edit(W.nameErrorMessage({ ...k, name }, `A(z) **${name}** karaktert már egy másik tag megadta. Ha a tiéd, szólj egy Officernek.`));
+    }
+  } catch (e) {
+    console.error('name check', e);
+  }
+  return saveChar(ctx, k, name);
 }
 
 function readModalValue(components, customId) {

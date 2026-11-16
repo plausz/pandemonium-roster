@@ -95,8 +95,10 @@ async function addChar(slot, role, cls, spec, off) {
   assert.equal(r.type, 6, 'az összegzés halasztott válasszal jön');
   await drain();
   assert.match(calls.lastEdit.embeds[0].title, /összegzés/);
-  const save = calls.lastEdit.components[0].components[1].custom_id;
-  await send(click(save));
+  // a név kötelező: „Nincs a listában – beírom” → névablak → teljes név
+  const nBtn = calls.lastEdit.components.flatMap((rw) => rw.components).find((b) => b.custom_id?.startsWith('n:'));
+  const key = nBtn.custom_id.slice(2).split('|')[0];
+  await send(signed({ ...base, type: 5, data: { custom_id: `m:${key}`, components: [{ type: 1, components: [{ type: 4, custom_id: 'name', value: `Alt${slot} Tesztnev` }] }] }, message: { flags: 64 } }));
   await drain();
 }
 
@@ -127,10 +129,10 @@ test('main mentése névvel, rangok és fő roster', async () => {
   assert.equal(nameBtn, 'n:m:T:0:2:1|');
   r = await send(click(nameBtn));
   assert.equal(r.type, 9, 'a névablak tárolt adat olvasása nélkül, azonnal nyílik');
-  r = await send(signed({ ...base, type: 5, data: { custom_id: 'm:m:T:0:2:1', components: [{ type: 1, components: [{ type: 4, custom_id: 'name', value: '  Lewarrina ' }] }] }, message: { flags: 64 } }));
+  r = await send(signed({ ...base, type: 5, data: { custom_id: 'm:m:T:0:2:1', components: [{ type: 1, components: [{ type: 4, custom_id: 'name', value: '  Lewarrina   Tankos ' }] }] }, message: { flags: 64 } }));
   assert.equal(r.type, 7);
   await drain();
-  assert.deepEqual(db.get('m/u1').main, { role: 'T', cls: 0, spec: 2, off: 1, name: 'Lewarrina' });
+  assert.deepEqual(db.get('m/u1').main, { role: 'T', cls: 0, spec: 2, off: 1, name: 'Lewarrina Tankos' });
   assert.ok(calls.includes('PUT /guilds/g1/members/u1/roles/r-tank'));
   assert.ok(calls.includes('PUT /guilds/g1/members/u1/roles/c-Warrior'));
   assert.ok(!calls.includes('DELETE /guilds/g1/members/u1/roles/r-dps'), 'a Fury offspec miatt a DPS marad');
@@ -143,7 +145,7 @@ test('main mentése névvel, rangok és fő roster', async () => {
   // A meglévő név a következő módosításnál előtöltődik
   await send(click('w:m:o:T:0:2', ['x']));
   await drain();
-  assert.equal(calls.lastEdit.components[0].components[1].custom_id, 'v:m:T:0:2:x|Lewarrina');
+  assert.equal(calls.lastEdit.components[0].components[1].custom_id, 'v:m:T:0:2:x|Lewarrina Tankos');
 });
 
 test('4 alt, ötödik nem adható, alt roster, egy alt törlése', async () => {
@@ -628,4 +630,59 @@ test('nagy roster: több üzenetre bomlik, sorhatáron, csonka emoji nélkül; a
   calls.length = 0;
   await publishRoster();
   assert.ok(!calls.some((c) => c.startsWith('POST /channels/roster/messages')), 'nincs újrakitétel');
+});
+
+
+test('kötelező karakternév: választás a guild-listából (azonos class, más által nem foglalt), hibás és foglalt név', async () => {
+  const saved = { guild: db.get('guild'), u1: db.get('m/u1'), u2: db.get('m/u2') };
+  db.set('guild', { syncedAt: new Date().toISOString(), members: [
+    { name: 'Plausz Kicsi', slug: 'plausz-kicsi', level: 12, cls: 7, ilvl: 10 },
+    { name: 'Nagy Warlock', slug: 'nagy-warlock', level: 30, cls: 7, ilvl: 40 },
+    { name: 'Foglalt Lock', slug: 'foglalt-lock', level: 25, cls: 7, ilvl: 30 },
+    { name: 'Masik Pap', slug: 'masik-pap', level: 20, cls: 4, ilvl: 20 },
+  ] });
+  db.delete('m/u1');
+  db.set('m/u2', { userId: 'u2', main: { role: 'D', cls: 7, spec: 0, off: null, name: 'Foglalt Lock' }, alts: [] });
+  await send(click('w:m:start'));
+  await send(click('w:m:r', ['D']));
+  await send(click('w:m:c:D', ['7']));
+  await send(click('w:m:p:D:7', ['0']));
+  await send(click('w:m:o:D:7:0', ['x']));
+  await drain();
+  const sel = calls.lastEdit.components[0].components[0];
+  assert.equal(sel.custom_id, 's:m:D:7:0:x');
+  // csak Warlockok, a más által megadott nélkül; a Discord-névhez (Plausz) illő előre kerül
+  assert.deepEqual(sel.options.map((o) => o.value), ['plausz-kicsi', 'nagy-warlock']);
+  assert.match(calls.lastEdit.embeds[0].description, /kötelező/);
+  const btns = calls.lastEdit.components[1].components.map((b) => b.label);
+  assert.ok(btns.includes('Nincs a listában – beírom'));
+  assert.ok(!btns.some((l) => /név nélkül/.test(l)), 'nincs mentés név nélkül');
+
+  // egyrészes név elutasítva
+  let r = await send(signed({ ...base, type: 5, data: { custom_id: 'm:m:D:7:0:x', components: [{ type: 1, components: [{ type: 4, custom_id: 'name', value: 'Plausz' }] }] }, message: { flags: 64 } }));
+  assert.match(r.data.embeds[0].title, /Nem jó a karakternév/);
+  assert.equal(db.get('m/u1'), undefined);
+  // más által megadott név elutasítva
+  r = await send(signed({ ...base, type: 5, data: { custom_id: 'm:m:D:7:0:x', components: [{ type: 1, components: [{ type: 4, custom_id: 'name', value: 'foglalt lock' }] }] }, message: { flags: 64 } }));
+  await drain();
+  assert.match(calls.lastEdit.embeds[0].description, /már egy másik tag megadta/);
+  assert.equal(db.get('m/u1'), undefined);
+  // választás a listából
+  r = await send(click('s:m:D:7:0:x', ['nagy-warlock']));
+  assert.equal(r.type, 7);
+  await drain();
+  assert.equal(db.get('m/u1').main.name, 'Nagy Warlock');
+  assert.match(calls.lastEdit.embeds[0].description, /Mentve/);
+  // más classú karakter nem választható
+  await send(click('s:m:D:7:0:x', ['masik-pap']));
+  await drain();
+  assert.match(calls.lastEdit.embeds[0].title, /Nem jó a karakternév/);
+  assert.equal(db.get('m/u1').main.name, 'Nagy Warlock');
+  // név nélküli mentés nem lehetséges
+  r = await send(click('v:m:D:7:0:x|'));
+  assert.match(r.data.embeds[0].title, /Nem jó a karakternév/);
+
+  if (saved.guild) db.set('guild', saved.guild); else db.delete('guild');
+  if (saved.u1) db.set('m/u1', saved.u1); else db.delete('m/u1');
+  if (saved.u2) db.set('m/u2', saved.u2); else db.delete('m/u2');
 });
