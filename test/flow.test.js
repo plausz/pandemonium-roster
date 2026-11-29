@@ -26,6 +26,8 @@ mock.module('../lib/store.js', {
     getApplication: async (id) => structuredClone(db.get(`tgf/${id}`) ?? null),
     saveApplication: async (r) => db.set(`tgf/${r.userId}`, structuredClone(r)),
     deleteApplication: async (id) => db.delete(`tgf/${id}`),
+    getNews: async () => structuredClone(db.get('news') ?? null),
+    saveNews: async (s) => db.set('news', structuredClone(s)),
   },
 });
 

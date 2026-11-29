@@ -1,4 +1,4 @@
-# Pandemonium Roster bot
+# Pandemonium Bot (roster bot)
 
 Discord-bot Vercelen (HTTP interactions, nincs állandóan futó folyamat). Élő cím: https://pandemonium-roster.vercel.app
 
@@ -14,6 +14,7 @@ Discord-bot Vercelen (HTTP interactions, nincs állandóan futó folyamat). Él�
 - Ami tárolt adatot olvas (parancs, Vissza, összegzés, alt kiválasztása), az halasztott válasszal megy, így hidegindításnál sem lépi túl a Discord 3 mp-es határát. A futásidők a Vercel naplóban `[timing]` sorként látszanak.
 - **Tagfelvétel (TGF):** ha a `TGF_CHANNEL_ID` be van állítva, a setup a TGF csatornába egy panelt tesz a jelentkezés menetének leírásával és **📝 Jelentkezem** gombbal. A gomb felugró ablakot nyit (mind kötelező: hogyan szólítsunk, karakternév, class/spec, mit játszana, bemutatkozás + honnan hallott rólunk). Beküldéskor a bot a jelentkezőnek **saját privát csatornát** nyit (`tgf-<karakternév>`, a TGF csatorna kategóriájában vagy a `TGF_CATEGORY_ID` kategóriában), amit csak a jelentkező, a `TGF_VIEWER_ROLES` rangok (alapértelmezés: Panda, Officer, Klánvezető) és a bot lát; a jelentkezést beteszi oda, és megpingeli a `TGF_PING_ROLE` rangot (alapértelmezés: Officer). Ismételt beküldésnél nem nyit új csatornát, a meglévőbe teszi a frissített adatokat. A **🔒 Lezárás** gomb csak Officernek működik, döntéssel: **✅ Felvettük** (csak akkor zár le, ha a tagnak már van `TGF_MEMBER_ROLES` klánrangja – alapértelmezés: Panda, Friends, OldPanda) vagy **❌ Nem vettük fel**. Lezáráskor a csatorna törlődik; ha a `TGF_LOG_CHANNEL_ID` be van állítva, előtte a döntés és a jelentkezés összefoglalója oda kerül. A bot klánrangot nem oszt – az Officer adja meg kézzel.
 - **Napi karbantartás** (03:00 UTC): a szerverről kilépett tagok adatai törlődnek, a roster újraépül.
+- **WoW Forever hírek** (ha a `NEWS_CHANNEL_ID` be van állítva): naponta egyszer (06:00 UTC, Vercel Cron; Hobby csomagon ±59 perc) a bot lekéri a Wowhead Forever-hírfolyamát (`https://www.wowhead.com/news/rss/forever`), és az új cikkeket beágyazott üzenetként (cím, link, rövid leírás, dátum) kiteszi a csatornába, pingelés nélkül. Csak a `Forever` kategóriájú cikkek mennek; `NEWS_FILTER=blizzard` (alapértelmezés) esetén ezek közül is csak a Blizzard-eredetűek, cím alapján (hotfix, Blizzard, Blue post, patch, bejelentés, WoW Weekly…), `NEWS_FILTER=all` esetén mind. Az **első futás csak megjegyzi** a meglévő cikkeket (nem posztol); egy futás legfeljebb 8 cikket tesz ki (a legfrissebbeket). A látott cikkek a Blobban vannak (`news.json`). Kézzel: `/api/news` a `CRON_SECRET`-tel (`Authorization: Bearer …`).
 
 ## Fájlok
 | Fájl | Szerep |
@@ -21,6 +22,7 @@ Discord-bot Vercelen (HTTP interactions, nincs állandóan futó folyamat). Él�
 | `api/interactions.js` | Discord interakciók (parancs, gombok, menük, modal) |
 | `api/setup.js` | `/karakter`, `/roster-admin` és a „Roster szerkesztése” menüpont regisztrálása + roster üzenet és TGF panel kitétele (`/api/setup?secret=…`) |
 | `api/cron.js` | Napi karbantartás + Blizzard guild-szinkron |
+| `api/news.js`, `lib/news.js` | WoW Forever hírek (Wowhead RSS) a hírcsatornába |
 | `lib/tgf.js` | Tagfelvétel: panel, jelentkezési ablak, privát csatorna, lezárás |
 | `lib/pairing.js` | Officer guild-párosítás (`/parositas`) és DM-emlékeztetők |
 | `lib/blizzard.js` | Hivatalos Blizzard API (OAuth, guild roster, karakterprofil) |
@@ -48,6 +50,9 @@ Discord-bot Vercelen (HTTP interactions, nincs állandóan futó folyamat). Él�
 | `TGF_MEMBER_ROLES` | opcionális; vesszővel elválasztott klánrangok, amelyek közül legalább egy kell a „Felvettük” lezáráshoz (alapértelmezés: `Panda,Friends,OldPanda`) |
 | `TGF_PING_ROLE` | opcionális; új jelentkezésnél ezt a rangot pingeli (alapértelmezés: `Officer`; üres = nincs ping) |
 | `TGF_LOG_CHANNEL_ID` | opcionális; lezáráskor ide kerül a jelentkezés összefoglalója (officer-csatorna) |
+| `NEWS_CHANNEL_ID` | opcionális; a hírcsatorna azonosítója. Enélkül a hírfunkció ki van kapcsolva. A botnak ott *Send Messages* és *Embed Links* jog kell |
+| `NEWS_FILTER` | opcionális; `blizzard` (alapértelmezés: csak Blizzard-eredetű Forever-cikkek) vagy `all` (minden Forever-cikk) |
+| `NEWS_FEED_URL` | opcionális; más RSS-forrás (alapértelmezés: Wowhead Forever) |
 | `ARMORY_URL`, `GUILD_ARMORY_URL` | opcionális; karakter-armory minta `{slug}` helyőrzővel, illetve a guild armory címe (alapértelmezés: hivatalos Blizzard Forever armory, Pändemonium) |
 
 ## Telepítés (egyszer)
