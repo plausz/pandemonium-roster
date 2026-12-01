@@ -34,7 +34,8 @@ globalThis.fetch = async (url, init = {}) => {
   throw new Error('unexpected ' + url);
 };
 
-const { parseRss, selectItems, BLIZZARD_RE } = await import('../lib/news.js');
+const { parseRss, selectItems, BLIZZARD_RE, runNews } = await import('../lib/news.js');
+const { BACKFILL } = await import('../lib/news-backfill.js');
 const { GET } = await import('../api/news.js');
 const call = async (auth = true) => GET(new Request('https://x/api/news', auth ? { headers: { authorization: 'Bearer cron' } } : {}));
 
@@ -74,7 +75,11 @@ test('szűrés: csak Forever kategória; blizzard módban csak Blizzard-eredetű
     "WoW: Forever Nominated for Players' Voice Award for The Game Awards",
     'Watch "Al\'Aketh Rising" - New Motion Comic for WoW: Forever',
     'Unlock a Dungeon Shortcut in WoW: Forever with the Compound Key',
+    'Which Darkmoon Faire Buff Should You Pick in WoW: Forever?',
   ]) assert.ok(!BLIZZARD_RE.test(t), t);
+  // A Wowhead saját hírei akkor is kimaradnak, ha a címben kulcsszó van.
+  const own = parseRss(`<rss>${item(9, "Wowhead's Forever Tools Now Live and Updated for Launch")}</rss>`);
+  assert.equal(selectItems(own, 'blizzard').length, 0);
 });
 
 test('végpont: titok nélkül 401, csatorna nélkül kikapcsolva', async () => {
@@ -132,4 +137,46 @@ test('hibás forrás: 502, az állapot nem változik', async () => {
   assert.match((await res.json()).error, /403/);
   assert.deepEqual(state, snap);
   feedStatus = 200;
+});
+
+test('visszamenőleges feltöltés: futásonként max. 25, időrendben, közben az új cikkek várnak', async () => {
+  const bf = Array.from({ length: 30 }, (_, i) => [500 + i, `2026-11-${String(5 + (i % 20)).padStart(2, '0')}T10:00:00Z`, `Backfill hotfix ${i}`]);
+  feedItems = [item(90, 'Brand New Hotfixes', 'Forever', 'Tue, 01 Dec 2026 10:00:00 -0600'), ...feedItems];
+  state = { ...state, backfillDone: undefined, backfillPos: undefined };
+  const before = posts.length;
+
+  let r = await runNews({ backfill: bf });
+  assert.equal(r.status, 'visszamenőleges feltöltés folyamatban');
+  assert.equal(r.backfilled, 25);
+  assert.equal(r.remaining, 5);
+  assert.equal(posts.length - before, 25);
+  assert.equal(posts[before].embeds[0].title, 'Backfill hotfix 0');
+  assert.equal(posts[before].embeds[0].url, 'https://www.wowhead.com/news=500');
+  assert.equal(posts[before].embeds[0].timestamp, bf[0][1]);
+  assert.equal(posts[before].embeds[0].description, undefined);
+  assert.ok(!state.seen.includes('https://www.wowhead.com/news/item-90'), 'az új cikk vár, nem lesz látott');
+  assert.equal(state.backfillPos, 25);
+
+  r = await runNews({ backfill: bf });
+  assert.equal(r.status, 'ok');
+  assert.equal(r.backfilled, 5);
+  assert.deepEqual(r.posted, ['Brand New Hotfixes'], 'a feltöltés után jön az új cikk');
+  assert.equal(posts.at(-1).embeds[0].title, 'Brand New Hotfixes');
+  assert.equal(posts.at(-2).embeds[0].title, 'Backfill hotfix 29');
+  assert.equal(state.backfillDone, true);
+
+  r = await runNews({ backfill: bf });
+  assert.equal(r.backfilled, undefined, 'csak egyszer fut');
+  assert.deepEqual(r.posted, []);
+});
+
+test('a valódi visszamenőleges lista időrendi, egyedi, és mind átmenne a szűrőn', () => {
+  assert.ok(BACKFILL.length > 50);
+  const ids = BACKFILL.map(([id]) => id);
+  assert.equal(new Set(ids).size, ids.length);
+  for (let i = 1; i < BACKFILL.length; i++) assert.ok(BACKFILL[i - 1][1] <= BACKFILL[i][1], BACKFILL[i][2]);
+  for (const [, date, title] of BACKFILL) {
+    assert.ok(date >= '2026-11-04' && date < '2026-12-01', title);
+    assert.ok(BLIZZARD_RE.test(title) && !/wowhead/i.test(title), title);
+  }
 });
