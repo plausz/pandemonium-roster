@@ -57,8 +57,24 @@ test('szűrés: csak Forever kategória; blizzard módban csak Blizzard-eredetű
   ].join('')}</rss>`);
   assert.deepEqual(selectItems(items, 'blizzard').map((i) => i.link.slice(-1)), ['1', '2']);
   assert.deepEqual(selectItems(items, 'all').map((i) => i.link.slice(-1)), ['1', '2', '3']);
-  assert.ok(BLIZZARD_RE.test('Balance Druid Class Changes Now Live'));
-  assert.ok(!BLIZZARD_RE.test('Alterac Valley Zerg Strat Nerfed in WoW: Forever'));
+  // Valódi Wowhead-címek (2026-11-28/30): játékbeli változás → kimegy; guide, lore, közösségi hír → kimarad.
+  for (const t of [
+    'Balance Druid Talent Changes Now Live in WoW: Forever - 10% Damage Buff While in Moonkin Form',
+    'Alterac Valley Zerg Strat Nerfed in WoW: Forever',
+    'WoW: Forever PTR Added to Battle.Net Launcher',
+    'Bugged Reagent Economy Legacy Talent Stops Working After Death in WoW: Forever',
+    'World Buffs Removed on Any Loading Screen in WoW: Forever',
+    "Night Watchman's Torch Can Be Used While Mounted Again in WoW: Forever",
+    "Itemization of Crafted Tier Sets Revealed in WoW: Forever's First Raid Tier",
+  ]) assert.ok(BLIZZARD_RE.test(t), t);
+  for (const t of [
+    'Take Advantage of Profession Cooldowns for Goldmaking in WoW: Forever',
+    'The Best Way to Level Lockpicking to Max in WoW: Forever',
+    'Every Quest for Level 30 to 40 Dungeons in WoW: Forever',
+    "WoW: Forever Nominated for Players' Voice Award for The Game Awards",
+    'Watch "Al\'Aketh Rising" - New Motion Comic for WoW: Forever',
+    'Unlock a Dungeon Shortcut in WoW: Forever with the Compound Key',
+  ]) assert.ok(!BLIZZARD_RE.test(t), t);
 });
 
 test('végpont: titok nélkül 401, csatorna nélkül kikapcsolva', async () => {
