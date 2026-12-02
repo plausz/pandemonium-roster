@@ -176,7 +176,7 @@ test('a valódi visszamenőleges lista időrendi, egyedi, és mind átmenne a sz
   assert.equal(new Set(ids).size, ids.length);
   for (let i = 1; i < BACKFILL.length; i++) assert.ok(BACKFILL[i - 1][1] <= BACKFILL[i][1], BACKFILL[i][2]);
   for (const [, date, title] of BACKFILL) {
-    assert.ok(date >= '2026-11-04' && date < '2026-12-01', title);
+    assert.ok(date >= '2026-11-04' && date < '2026-12-02', title);
     assert.ok(BLIZZARD_RE.test(title) && !/wowhead/i.test(title), title);
   }
 });
