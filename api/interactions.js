@@ -8,6 +8,7 @@ import { syncGuild } from '../lib/sync.js';
 import * as W from '../lib/wizard.js';
 import { handlePairing, searchModal, cleanQuery } from '../lib/pairing.js';
 import { applyModal, submitApplication, closeConfirm, closeApplication, memberClanRanks, FIELDS as TGF_FIELDS } from '../lib/tgf.js';
+import { openForm, saveForm, handleFormAction, publishRaidPanel, pollResults } from '../lib/raidpoll.js';
 
 const T = { PING: 1, COMMAND: 2, COMPONENT: 3, MODAL: 5 };
 const R = { PONG: 1, MESSAGE: 4, DEFERRED_MESSAGE: 5, DEFERRED_UPDATE: 6, UPDATE: 7, MODAL: 9 };
@@ -120,7 +121,57 @@ function onCommand(i) {
     const q = cleanQuery(i.data.options?.find((o) => o.name === 'nev')?.value);
     return pairing(i, q ? 'g:q' : 'g:list:0', q ? [q] : [], true);
   }
+  if (i.data.name === 'raidido') return onRaidCommand(i);
   return reply({ flags: 64, content: 'Ismeretlen parancs.' });
+}
+
+// --- Raid-időpont felmérés (rp:…) ---
+// /raidido panel: a panel kitétele abba a csatornába, ahol a parancsot kiadták (Panda pinggel, ha kérik).
+// /raidido eredmeny: összesítés (csak a kiadó látja). Mindkettő csak Officernek.
+function onRaidCommand(i) {
+  if (!isOfficer(i)) return reply({ flags: 64, content: 'Ehhez Officer jog kell (Rangok kezelése).' });
+  const sub = i.data.options?.[0];
+  const opt = (n) => sub?.options?.find((o) => o.name === n)?.value;
+  const ctx = context(i, '');
+  if (sub?.name === 'eredmeny') return deferred(ctx, { ephemeralNew: true }, pollResults);
+  if (sub?.name !== 'panel') return reply({ flags: 64, content: 'Ismeretlen alparancs.' });
+  return deferred(ctx, { ephemeralNew: true }, async () => {
+    const ping = opt('ping') ?? true;
+    try {
+      const r = await publishRaidPanel({ channelId: i.channel_id, deadline: opt('hatarido')?.trim() || undefined, ping, fresh: opt('uj') ?? false });
+      const link = `https://discord.com/channels/${GUILD_ID()}/${i.channel_id}/${r.messageId}`;
+      return {
+        content: [
+          `✅ A felmérés panelje kint van: ${link}`,
+          `Felmérés: \`${r.pollId}\` (${r.fresh ? 'új felmérés' : 'a korábbi folytatása – a meglévő válaszok megmaradnak'}).`,
+          !ping ? 'Pingelés nélkül tettem ki.' : r.pingRoleId ? `Pingelve: <@&${r.pingRoleId}>.` : '⚠️ A Panda rangot nem találtam, nem pingeltem.',
+          ping && r.pingRoleId && !r.mentionable ? '⚠️ A Panda rang nem megemlíthető: a ping csak akkor értesít, ha a bot rangjának van „Az @everyone, @here és minden rang megemlítése” joga.' : '',
+        ].filter(Boolean).join('\n'),
+        allowed_mentions: { parse: [] },
+        embeds: [],
+        components: [],
+      };
+    } catch (e) {
+      if (e.status === 403) return { content: '⚠️ A botnak nincs joga írni ebbe a csatornába. A csatorna beállításainál a **Pandemonium Bot** rangnak adj megtekintés, üzenetküldés és hivatkozások beágyazása jogot, aztán próbáld újra.', embeds: [], components: [] };
+      throw e;
+    }
+  });
+}
+
+function onRaidComponent(i) {
+  const id = i.data.custom_id;
+  const ctx = context(i, '');
+  if (id === 'rp:open') return deferred(ctx, { ephemeralNew: !(i.message?.flags & 64) }, () => openForm(i.member.user.id));
+  if (id === 'rp:r') {
+    if (!isOfficer(i)) return reply({ flags: 64, content: 'Az eredményt csak Officer látja.' });
+    return deferred(ctx, { ephemeralNew: true }, pollResults);
+  }
+  const m = /^rp:(\w):(.*)$/su.exec(id);
+  if (!m) return reply({ flags: 64, content: 'Ismeretlen művelet.' });
+  const r = handleFormAction(m[1], m[2], i.data.values?.[0]);
+  if (r.modal) return json({ type: R.MODAL, data: r.modal });
+  if (r.save) return deferred(ctx, {}, () => saveForm(i.member, r.save));
+  return update(r.update);
 }
 
 // Officer-párosítás (g:…): halasztott válasz, a roster frissítése a válasz után.
@@ -188,6 +239,7 @@ function onTgfSubmit(i) {
 
 function onComponent(i) {
   if (i.data.custom_id?.startsWith('tgf:')) return onTgfComponent(i);
+  if (i.data.custom_id?.startsWith('rp:')) return onRaidComponent(i);
   if (i.data.custom_id?.startsWith('g:')) {
     if (!isOfficer(i)) return reply({ flags: 64, content: 'Ehhez Officer jog kell.' });
     // A kereső felugró ablak azonnal nyílik (nem kell hozzá tárolt adat).
@@ -286,6 +338,10 @@ function onComponent(i) {
 
 function onModal(i) {
   if (i.data.custom_id === 'tgf:submit') return onTgfSubmit(i);
+  if (i.data.custom_id?.startsWith('rp:m:')) {
+    const r = handleFormAction('m', i.data.custom_id.slice(5), readModalValue(i.data.components, 'name'));
+    return update(r.update);
+  }
   if (i.data.custom_id === 'g:q') {
     if (!isOfficer(i)) return reply({ flags: 64, content: 'Ehhez Officer jog kell.' });
     return pairing(i, 'g:q', [cleanQuery(readModalValue(i.data.components, 'query'))]);
