@@ -37,6 +37,27 @@ export async function GET(request) {
       default_member_permissions: String(1 << 28),
       options: [{ type: 3, name: 'nev', description: 'Keresés a karakternevek között (névrészlet, ékezet nélkül is)', required: false, max_length: 40 }],
     },
+    // Officereknek: raid-időpont felmérés (panel kitétele Panda pinggel, eredmény).
+    {
+      name: 'raidido',
+      description: 'Raid-időpont felmérés: panel kitétele, eredmény (officereknek)',
+      type: 1,
+      dm_permission: false,
+      default_member_permissions: String(1 << 28),
+      options: [
+        {
+          type: 1,
+          name: 'panel',
+          description: 'A felmérés paneljének kitétele ebbe a csatornába',
+          options: [
+            { type: 5, name: 'ping', description: 'A Panda rang megpingelése (alapértelmezés: igen)', required: false },
+            { type: 3, name: 'hatarido', description: 'Határidő szövegesen, pl. december 10. (szerda)', required: false, max_length: 60 },
+            { type: 5, name: 'uj', description: 'Új felmérés indítása: a korábbi válaszok nem számítanak (alapértelmezés: nem)', required: false },
+          ],
+        },
+        { type: 1, name: 'eredmeny', description: 'A felmérés összesítése (csak neked látszik)' },
+      ],
+    },
     // Ugyanez jobb klikkel: tag → Alkalmazások → Roster szerkesztése
     { name: 'Roster szerkesztése', type: 2, dm_permission: false, default_member_permissions: String(1 << 28) },
   ]);
