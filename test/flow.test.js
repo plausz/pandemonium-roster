@@ -193,6 +193,19 @@ test('4 alt, ötödik nem adható, alt roster, egy alt törlése', async () => {
   assert.deepEqual(after, [8, 4, 6]);
 });
 
+test('roster gombjai: a 🗓️ Raid-ráérésem csak aktív felmérésnél látszik', async () => {
+  const { publishRoster } = await import('../lib/roster.js');
+  await publishRoster();
+  const ids = () => messages[db.get('cfg').altMessageId].components[0].components.map((c) => c.custom_id ?? 'url');
+  assert.deepEqual(ids(), ['menu:home', 'refresh', 'url']);
+  db.set('cfg', { ...db.get('cfg'), raidPoll: { id: 'p1', panels: [] } });
+  await publishRoster();
+  assert.deepEqual(ids(), ['menu:home', 'rp:open', 'refresh', 'url']);
+  const { raidPoll, ...rest } = db.get('cfg');
+  db.set('cfg', rest);
+  await publishRoster();
+});
+
 test('régi (egy altos) rekord átalakul', async () => {
   db.set('m/u2', { userId: 'u2', main: { role: 'D', cls: 3, spec: 0, off: null, name: null }, alt: { role: 'T', cls: 1, spec: 1, off: null, name: 'Tanki' } });
   const r = await send(click('menu:home', undefined, false));
