@@ -554,8 +554,8 @@ test('tagfelvétel: panel, felugró ablak, privát csatorna, ismételt beküldé
     assert.equal(r.data.custom_id, 'tgf:submit');
     assert.equal(r.data.components.length, 5);
     // beküldés → halasztott ephemeral válasz, privát csatorna
-    assert.ok(r.data.components.every((row) => row.components[0].required), 'minden mező kötelező');
-    const values = { nick: 'Zugi', char: 'Zug Zug', cls: 'Shaman resto', play: 'raid, BG', intro: 'Régi Taurisként jönnék, Plausz hívott.' };
+    assert.deepEqual(r.data.components.filter((row) => !row.components[0].required).map((row) => row.components[0].custom_id), ['prof'], 'csak a szakma nem kötelező');
+    const values = { nick: 'Zugi', char: 'Zug Zug', cls: 'Shaman resto', prof: 'Alchemy 300', intro: 'Régi Taurisként jönnék, Plausz hívott.' };
     const modal = (v) => as(applicant, { type: 5, data: { custom_id: 'tgf:submit', components: Object.entries(v).map(([k, value]) => ({ type: 1, components: [{ type: 4, custom_id: k, value }] })) } });
     r = await send(modal(values));
     assert.deepEqual(r, { type: 5, data: { flags: 64 } });
@@ -575,10 +575,12 @@ test('tagfelvétel: panel, felugró ablak, privát csatorna, ismételt beküldé
     assert.equal(post.embeds[0].title, 'Jelentkezés: Zugi');
     assert.equal(post.embeds[0].fields[2].value, 'Shaman resto');
     assert.equal(post.components[0].components[0].custom_id, 'tgf:close:900000000000000001');
+    assert.equal(post.embeds[0].fields[3].value, 'Alchemy 300');
+    assert.match(post.components[0].components[1].url, /character\/zug-zug$/, 'Armory gomb');
     assert.match(calls.lastEdit.content, /<#ch1>/);
     assert.equal(db.get('tgf/900000000000000001').channelId, 'ch1');
     // ismételt beküldés: nincs új csatorna, a meglévőbe kerül
-    await send(modal({ ...values, play: 'csak PvP' }));
+    await send(modal({ ...values, prof: '' }));
     await drain();
     assert.equal(tgf.created.length, 1);
     assert.match(calls.lastEdit.content, /Már van nyitott jelentkezésed: <#ch1>/);
@@ -602,7 +604,7 @@ test('tagfelvétel: panel, felugró ablak, privát csatorna, ismételt beküldé
     assert.equal(db.get('tgf/900000000000000001'), undefined);
     const log = tgf.posts.find((p) => p.ch === 'tgflog').body;
     assert.match(log.embeds[0].title, /Felvéve: Zugi/);
-    assert.equal(log.embeds[0].fields[3].value, 'csak PvP');
+    assert.equal(log.embeds[0].fields[3].value, 'nem adta meg', 'a legutóbb beküldött adatok kerülnek a naplóba');
     assert.equal(log.embeds[0].fields[4].value, 'Panda');
   } finally {
     globalThis.fetch = prevFetch;
@@ -703,4 +705,20 @@ test('kötelező karakternév: választás a guild-listából (azonos class, má
   if (saved.guild) db.set('guild', saved.guild); else db.delete('guild');
   if (saved.u1) db.set('m/u1', saved.u1); else db.delete('m/u1');
   if (saved.u2) db.set('m/u2', saved.u2); else db.delete('m/u2');
+});
+
+test('TGF: armory-link vagy teljes név a jelentkezésben', async () => {
+  const { parseCharacter, FIELDS } = await import('../lib/tgf.js');
+  const base = 'https://worldofwarcraft.blizzard.com/en-gb/forever/eu/armory/character/';
+  assert.deepEqual(parseCharacter('  Lazy   Healz '), { name: 'Lazy Healz', url: `${base}lazy-healz` });
+  assert.deepEqual(parseCharacter('Twisztelö Hakzi').url, `${base}twisztel%C3%B6-hakzi`);
+  assert.deepEqual(parseCharacter(`${base}sancyka-ber%C3%A9nyi?x=1`), { name: 'Sancyka Berényi', url: `${base}sancyka-ber%C3%A9nyi` });
+  assert.equal(parseCharacter('https://worldofwarcraft.blizzard.com/hu-hu/forever/eu/armory/character/me-kite').url, `${base}me-kite`);
+  // Retail-link, idegen oldal, hiányos név, hibás kódolás: nincs link, de nem dob hibát.
+  for (const bad of ['https://worldofwarcraft.blizzard.com/en-gb/character/eu/ragnaros/plausz', 'https://evil.example/forever/eu/armory/character/me-kite', 'Plausz', `${base}%E0%A4%A`, '']) {
+    assert.equal(parseCharacter(bad).url, null, bad);
+  }
+  // Discord-korlátok: legfeljebb 5 mező, címke ≤ 45, helykitöltő ≤ 100 karakter.
+  assert.ok(FIELDS.length <= 5);
+  for (const f of FIELDS) { assert.ok(f.label.length <= 45, f.label); assert.ok((f.hint ?? '').length <= 100, f.id); }
 });
