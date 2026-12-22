@@ -210,11 +210,11 @@ function onTgfComponent(i) {
             return;
           }
         }
-        await editOriginal(i.token, { content: `🔒 Lezárva (${outcome === 'ok' ? 'felvéve' : 'nem vettük fel'}), a csatorna pár másodperc múlva törlődik.`, components: [] }).catch(() => {});
+        await editOriginal(i.token, { content: `🔒 Lezárás (${outcome === 'ok' ? 'felvéve' : 'nem vettük fel'}): archiválom, utána a csatorna törlődik.`, components: [] }).catch(() => {});
         await closeApplication(userId, i.channel_id, closer, { outcome, ranks: ranks ?? [] });
       } catch (e) {
         console.error('tgf close', e);
-        await editOriginal(i.token, { content: '⚠️ Nem sikerült lezárni. Próbáld újra, vagy töröld a csatornát kézzel.', components: [] }).catch(() => {});
+        await editOriginal(i.token, { content: e.userMessage ?? '⚠️ Nem sikerült lezárni. Próbáld újra, vagy töröld a csatornát kézzel.', components: [] }).catch(() => {});
       }
     })());
     return json({ type: R.DEFERRED_UPDATE });
