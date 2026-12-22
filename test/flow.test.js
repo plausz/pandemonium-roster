@@ -26,6 +26,8 @@ mock.module('../lib/store.js', {
     getApplication: async (id) => structuredClone(db.get(`tgf/${id}`) ?? null),
     saveApplication: async (r) => db.set(`tgf/${r.userId}`, structuredClone(r)),
     deleteApplication: async (id) => db.delete(`tgf/${id}`),
+    getTgfHistory: async (id) => structuredClone(db.get(`tgfh/${id}`) ?? null),
+    saveTgfHistory: async (r) => db.set(`tgfh/${r.userId}`, structuredClone(r)),
     getPollAnswer: async (p, id) => structuredClone(db.get(`rp/${p}/${id}`) ?? null),
     savePollAnswer: async (p, r) => db.set(`rp/${p}/${r.userId}`, structuredClone({ ...r, updatedAt: new Date().toISOString() })),
     allPollAnswers: async (p) => [...db].filter(([k]) => k.startsWith(`rp/${p}/`)).map(([, v]) => structuredClone(v)),
@@ -517,12 +519,23 @@ test('officer párosítás: lista → karakter → tag → main neve / új alt /
 
 test('tagfelvétel: panel, felugró ablak, privát csatorna, ismételt beküldés, lezárás', async () => {
   Object.assign(process.env, { TGF_CHANNEL_ID: 'tgfch', TGF_LOG_CHANNEL_ID: 'tgflog' });
-  const tgf = { posts: [], created: [], deleted: [], channels: new Set(), panel: null, applicantRoles: [] };
+  const tgf = { posts: [], created: [], deleted: [], channels: new Set(), panel: null, applicantRoles: [], files: [] };
   const prevFetch = globalThis.fetch;
   globalThis.fetch = async (url, init = {}) => {
     const path = url.replace('https://discord.com/api/v10', '');
-    const body = init.body ? JSON.parse(init.body) : null;
     const m = init.method;
+    if (init.body instanceof FormData) {
+      const body = JSON.parse(init.body.get('payload_json'));
+      tgf.files.push({ path, body, text: await init.body.get('files[0]').text() });
+      return Response.json({ id: 'logmsg1' });
+    }
+    const body = init.body ? JSON.parse(init.body) : null;
+    if (path === '/channels/tgflog' && m === 'GET') return Response.json({ id: 'tgflog', type: 0 });
+    if (path.startsWith('/channels/ch1/messages?') && m === 'GET') return Response.json([
+      { id: '3', timestamp: '2026-12-22T16:10:00Z', author: { id: 'u1', global_name: 'Plausz' }, content: 'Szia, mikor érsz rá?', attachments: [{ filename: 'gear.png' }] },
+      { id: '2', timestamp: '2026-12-22T16:05:00Z', author: { id: '900000000000000001', username: 'ujonc' }, content: 'Hétköznap esténként.' },
+      { id: '1', timestamp: '2026-12-22T16:00:00Z', author: { id: 'app', username: 'Pandemonium Bot', bot: true }, content: '', embeds: [{ title: 'Jelentkezés: Zugi', fields: [{ name: 'Class / spec', value: 'Shaman resto' }] }] },
+    ]);
     if (path === '/channels/tgfch/messages' && m === 'POST') { tgf.panel = body; return Response.json({ id: 'panel1' }); }
     if (path === '/channels/tgfch/messages/panel1' && m === 'PATCH') { tgf.panel = body; return Response.json({}); }
     if (path === '/channels/tgfch' && m === 'GET') return Response.json({ id: 'tgfch', parent_id: 'cat' });
@@ -602,10 +615,116 @@ test('tagfelvétel: panel, felugró ablak, privát csatorna, ismételt beküldé
     await drain();
     assert.deepEqual(tgf.deleted, ['ch1']);
     assert.equal(db.get('tgf/900000000000000001'), undefined);
-    const log = tgf.posts.find((p) => p.ch === 'tgflog').body;
+    const logFile = tgf.files.find((f) => f.path === '/channels/tgflog/messages');
+    const log = logFile.body;
     assert.match(log.embeds[0].title, /Felvéve: Zugi/);
     assert.equal(log.embeds[0].fields[3].value, 'nem adta meg', 'a legutóbb beküldött adatok kerülnek a naplóba');
     assert.equal(log.embeds[0].fields[4].value, 'Panda');
+    assert.deepEqual(log.attachments, [{ id: 0, filename: `tgf-zug-zug-${new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Budapest' })}.txt` }]);
+    // átirat: időrendben, magyar idővel, melléklet csak névvel, a bot embedje is
+    const lines = logFile.text.split('\n');
+    assert.match(lines[0], /Tagfelvétel – Zug Zug/);
+    assert.match(lines[2], /felvettük · lezárta: Plausz/);
+    const body = lines.filter((l) => l.startsWith('['));
+    assert.match(body[0], /^\[2026-12-22 17:00\] Pandemonium Bot \[bot\]: \[beágyazott\] Jelentkezés: Zugi \| Class \/ spec: Shaman resto/);
+    assert.match(body[1], /17:05\] ujonc: Hétköznap esténként\./);
+    assert.match(body[2], /17:10\] Plausz: Szia, mikor érsz rá\?/);
+    assert.match(logFile.text, /\[melléklet: gear\.png\]/);
+    assert.doesNotMatch(logFile.text, /Message Content/);
+    // nyilvántartás az újrajelentkezéshez (nem fórum: a napló-csatornára mutat)
+    const hist = db.get('tgfh/900000000000000001');
+    assert.equal(hist.posts.length, 1);
+    assert.equal(hist.posts[0].outcome, 'ok');
+    assert.equal(hist.posts[0].channelId, 'tgflog');
+  } finally {
+    globalThis.fetch = prevFetch;
+    delete process.env.TGF_CHANNEL_ID;
+    delete process.env.TGF_LOG_CHANNEL_ID;
+  }
+});
+
+test('TGF archívum fórumban: címkék, címkés poszt átirattal, újrajelentkezés jelzése, sikertelen archiválásnál nincs törlés', async () => {
+  Object.assign(process.env, { TGF_CHANNEL_ID: 'tgfch', TGF_LOG_CHANNEL_ID: 'arch' });
+  const st = {
+    tags: [{ id: 't-old', name: 'Egyéb' }], patches: [], threads: [], posts: [], deleted: [], created: 0,
+    failThread: false, emptyContent: false,
+  };
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const path = url.replace('https://discord.com/api/v10', '');
+    const m = init.method;
+    if (path === '/channels/arch/threads' && m === 'POST') {
+      if (st.failThread) return new Response('{"message":"Missing Permissions"}', { status: 403 });
+      const body = JSON.parse(init.body.get('payload_json'));
+      st.threads.push({ body, text: await init.body.get('files[0]').text() });
+      return Response.json({ id: `th${st.threads.length}` });
+    }
+    const body = init.body ? JSON.parse(init.body) : null;
+    if (path === '/channels/arch' && m === 'GET') return Response.json({ id: 'arch', type: 15, available_tags: st.tags });
+    if (path === '/channels/arch' && m === 'PATCH') {
+      st.patches.push(body);
+      st.tags = body.available_tags.map((t, n) => ({ id: t.id ?? `t${n}`, ...t }));
+      return Response.json({ id: 'arch', type: 15, available_tags: st.tags });
+    }
+    if (path === '/channels/tgfch' && m === 'GET') return Response.json({ id: 'tgfch', parent_id: 'cat' });
+    if (path === '/guilds/g1/channels' && m === 'POST') return Response.json({ id: `new${++st.created}` });
+    if (/^\/channels\/new\d+\/messages\?/.test(path) && m === 'GET') return Response.json([
+      { id: '2', timestamp: '2026-12-22T16:05:00Z', author: { id: '900000000000000002', username: 'masik' }, content: st.emptyContent ? '' : 'Helló!', attachments: [] },
+    ]);
+    const cm = path.match(/^\/channels\/(\w+)(\/messages)?$/);
+    if (cm && cm[2] && m === 'POST') { st.posts.push({ ch: cm[1], body }); return Response.json({ id: 'x' }); }
+    if (cm && !cm[2] && m === 'DELETE') { st.deleted.push(cm[1]); return Response.json({}); }
+    return prevFetch(url, init);
+  };
+  try {
+    const tgf = await import('../lib/tgf.js');
+    // setup: a hiányzó két címkét létrehozza, a meglévőt megtartja
+    const rep = await tgf.prepareArchive();
+    assert.equal(rep.archive, 'fórum');
+    assert.deepEqual(st.patches[0].available_tags.map((t) => t.name), ['Egyéb', 'Felvettük', 'Nem vettük fel']);
+    assert.equal(st.patches[0].available_tags[0].id, 't-old');
+    await tgf.prepareArchive();
+    assert.equal(st.patches.length, 1, 'meglévő címkéknél nincs újabb PATCH');
+
+    const applicant = { user: { id: '900000000000000002', username: 'masik' }, nick: 'Másik', roles: [] };
+    const answers = { nick: 'Masi', char: 'Kis Pista', cls: 'Mage frost', prof: '', intro: 'Raid.' };
+    await tgf.submitApplication(applicant, answers);
+    assert.equal(st.posts[0].body.embeds[0].fields.find((f) => f.name === '🗂️ Archívum'), undefined, 'első jelentkezésnél nincs archív sor');
+
+    // sikertelen archiválás → hiba, a csatorna és a rekord megmarad
+    st.failThread = true;
+    await assert.rejects(tgf.closeApplication('900000000000000002', 'new1', 'Plausz', { outcome: 'no' }), (e) => /nem töröltem/.test(e.userMessage));
+    assert.deepEqual(st.deleted, []);
+    assert.ok(db.get('tgf/900000000000000002'));
+
+    // sikeres elutasítás → poszt a „Nem vettük fel” címkével, átirattal, utána törlés
+    st.failThread = false;
+    const res = await tgf.closeApplication('900000000000000002', 'new1', 'Plausz', { outcome: 'no' });
+    assert.equal(res.threadId, 'th1');
+    const th = st.threads[0];
+    assert.match(th.body.name, /^Kis Pista – \d{4}-\d{2}-\d{2}$/);
+    assert.deepEqual(th.body.applied_tags, [st.tags.find((t) => t.name === 'Nem vettük fel').id]);
+    assert.match(th.body.message.embeds[0].title, /Nem vettük fel: Masi/);
+    assert.equal(th.body.message.attachments[0].id, 0);
+    assert.match(th.text, /masik: Helló!/);
+    assert.deepEqual(st.deleted, ['new1']);
+    assert.equal(db.get('tgfh/900000000000000002').posts[0].threadId, 'th1');
+
+    // újrajelentkezés: semleges sor (döntés nélkül) + jelzés a régi posztban
+    await tgf.submitApplication(applicant, answers);
+    const field = st.posts.at(-2).body.embeds[0].fields.find((f) => f.name === '🗂️ Archívum');
+    assert.match(field.value, /1× korábban már jelentkezett .*<#th1>/);
+    assert.doesNotMatch(field.value, /nem vettük fel/i, 'a döntés nem látszik a jelentkezőnek és a Pandáknak');
+    assert.equal(st.posts.at(-1).ch, 'th1');
+    assert.match(st.posts.at(-1).body.content, /újra jelentkezett: <#new2>/);
+
+    // felvétel → „Felvettük” címke; üres felhasználói üzeneteknél figyelmeztetés az átiratban
+    st.emptyContent = true;
+    const res2 = await tgf.closeApplication('900000000000000002', 'new2', 'Plausz', { outcome: 'ok', ranks: ['Panda'] });
+    assert.equal(res2.contentMissing, true);
+    assert.deepEqual(st.threads[1].body.applied_tags, [st.tags.find((t) => t.name === 'Felvettük').id]);
+    assert.match(st.threads[1].text, /Message Content Intent/);
+    assert.equal(db.get('tgfh/900000000000000002').posts.length, 2);
   } finally {
     globalThis.fetch = prevFetch;
     delete process.env.TGF_CHANNEL_ID;

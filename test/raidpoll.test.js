@@ -23,6 +23,8 @@ mock.module('../lib/store.js', {
     getApplication: async () => null,
     saveApplication: async () => {},
     deleteApplication: async () => {},
+    getTgfHistory: async () => null,
+    saveTgfHistory: async () => {},
     getPollAnswer: async (p, id) => structuredClone(db.get(`rp/${p}/${id}`) ?? null),
     savePollAnswer: async (p, r) => db.set(`rp/${p}/${r.userId}`, structuredClone({ ...r, updatedAt: '2026-12-03T20:00:00.000Z' })),
     allPollAnswers: async (p) => [...db].filter(([k]) => k.startsWith(`rp/${p}/`)).map(([, v]) => structuredClone(v)),
